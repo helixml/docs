@@ -115,6 +115,38 @@ sudo ./install.sh
 
 The installer will detect your hardware and configure the sandbox automatically. On systems with NVIDIA GPUs, hardware H.264 encoding provides 60 FPS streaming with minimal CPU overhead.
 
+### NVIDIA hosts: nvidia-persistenced restarts
+
+Sandboxes are long-lived and share the host's `nvidia-persistenced` socket. When something restarts that daemon (typically `unattended-upgrades` through `needrestart` after a kernel or library update), older sandbox versions fail to start new GPU desktops with:
+
+```
+error mounting "/run/nvidia-persistenced/socket" to rootfs ... no such file or directory
+```
+
+Current sandboxes don't fail this way; a desktop simply starts without the socket, which CUDA does not need. To also keep the socket working across daemon restarts, `install.sh` installs two host overrides on NVIDIA hosts. Existing installs can add them by hand:
+
+```bash
+# Stop needrestart (unattended-upgrades) restarting nvidia-persistenced
+sudo mkdir -p /etc/needrestart/conf.d
+echo '$nrconf{override_rc}{qr(^nvidia-persistenced)} = 0;' | \
+  sudo tee /etc/needrestart/conf.d/50-helix-nvidia-persistenced.conf
+
+# Keep /run/nvidia-persistenced (the sandbox binds the directory) across restarts
+sudo mkdir -p /etc/systemd/system/nvidia-persistenced.service.d
+printf '[Service]\nExecStartPre=/bin/mkdir -p /run/nvidia-persistenced\nExecStopPost=\n' | \
+  sudo tee /etc/systemd/system/nvidia-persistenced.service.d/50-helix-keep-rundir.conf
+sudo systemctl daemon-reload
+```
+
+The running daemon created `/run/nvidia-persistenced` itself and still removes it the next time it stops, so restart it once, then restart the sandbox. Restarting the sandbox stops its running desktops, so do this in a quiet period:
+
+```bash
+sudo systemctl restart nvidia-persistenced
+docker restart helix-sandbox
+```
+
+From then on the directory stays put and restarts of the daemon are picked up by running sandboxes. A sandbox that is already failing recovers as soon as it is restarted.
+
 ### Configure Inference Providers
 
 After installation, configure AI providers through **Account** → **AI Providers**:
